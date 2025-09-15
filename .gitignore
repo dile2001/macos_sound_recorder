@@ -1,0 +1,4 @@
+# Ignore audio recordings
+*.wav
+
+
