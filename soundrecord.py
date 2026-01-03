@@ -19,8 +19,16 @@ class AudioRecorderApp:
         self.recording = False
         self.audio_data = None
         self.sample_rate = 44100
-        self.default_folder = Path.cwd() / "Russian"
+        # Working root is the current working directory; dropdowns will list its subfolders
+        self.working_root = Path.cwd()
+        # Default folder remains where we list and save audio files; updated when a terminal folder is chosen
+        self.default_folder = self.working_root / "Russian"
         self.default_folder.mkdir(exist_ok=True)
+        
+        # Folder navigation state
+        self.folder_nav_frame = None
+        self.folder_comboboxes = []  # list[ttk.Combobox]
+        self.folder_options = []     # list[list[Path]] aligned with comboboxes
         
         # Create GUI
         self.setup_gui()
@@ -59,6 +67,10 @@ class AudioRecorderApp:
                                      command=self.stop_playback, width=10)
         self.stop_button.pack(side=tk.RIGHT, padx=5)
         
+        # Folder navigation (cascading dropdowns) above the file list
+        self.folder_nav_frame = ttk.Frame(list_panel)
+        self.folder_nav_frame.pack(fill=tk.X, pady=(0, 8))
+        
         # File list with scrollbar
         list_frame = ttk.Frame(list_panel)
         list_frame.pack(fill=tk.BOTH, expand=True)
@@ -87,6 +99,70 @@ class AudioRecorderApp:
             foreground="gray"
         )
         
+        # Now that the listbox exists, build folder dropdowns (may trigger a list update)
+        self._build_folder_dropdown(level=0, parent_path=self.working_root)
+        
+    def _list_subfolders(self, path: Path):
+        try:
+            return sorted([p for p in path.iterdir() if p.is_dir()])
+        except Exception:
+            return []
+
+    def _build_folder_dropdown(self, level: int, parent_path: Path):
+        # Remove any dropdowns deeper than the requested level
+        while len(self.folder_comboboxes) > level:
+            widget = self.folder_comboboxes.pop()
+            widget.destroy()
+            self.folder_options.pop()
+
+        subfolders = self._list_subfolders(parent_path)
+        if not subfolders:
+            # Terminal folder at current parent; update file list to this folder
+            self.default_folder = parent_path
+            self.update_file_list()
+            return
+
+        # Create a new combobox for this level
+        combo = ttk.Combobox(self.folder_nav_frame, state="readonly", width=40)
+        combo.pack(side=tk.LEFT, padx=(0, 8))
+        combo['values'] = [p.name for p in subfolders]
+        self.folder_comboboxes.append(combo)
+        self.folder_options.append(subfolders)
+
+        # Preselect existing segment if default_folder aligns under this parent
+        preselect_index = None
+        try:
+            if self.default_folder.is_relative_to(parent_path):
+                parts = self.default_folder.relative_to(parent_path).parts
+                if len(parts) > 0:
+                    name = parts[0]
+                    for idx, p in enumerate(subfolders):
+                        if p.name == name:
+                            preselect_index = idx
+                            break
+        except Exception:
+            pass
+
+        if preselect_index is not None:
+            combo.current(preselect_index)
+            selected_path = subfolders[preselect_index]
+            # Build next level based on this preselection
+            self._build_folder_dropdown(level + 1, selected_path)
+        else:
+            # No preselection; wait for user selection
+            self.default_folder = parent_path
+            self.update_file_list()
+
+        def on_select(event):
+            idx = combo.current()
+            if idx < 0:
+                return
+            selected = subfolders[idx]
+            # Recurse to build or update next level
+            self._build_folder_dropdown(level + 1, selected)
+
+        combo.bind('<<ComboboxSelected>>', on_select)
+
     def update_file_list(self):
         self.file_listbox.delete(0, tk.END)
         try:
