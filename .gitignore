@@ -1,4 +1,6 @@
 # Ignore audio recordings
 *.wav
-
-
+build/
+.DS_Store
+.idea/
+.vscode/

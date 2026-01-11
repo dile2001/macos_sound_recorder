@@ -219,6 +219,74 @@ class AudioRecorderApp:
         if self.recording:
             self.audio_data.append(indata.copy())
     
+    def trim_silence(self, audio_array, threshold_db=-40, frame_length=2048):
+        """
+        Trim silence from the beginning and end of the audio array.
+        
+        Args:
+            audio_array: numpy array of audio data (can be mono or stereo)
+            threshold_db: Silence threshold in decibels (default: -40 dB)
+            frame_length: Length of frames to analyze for silence detection
+        
+        Returns:
+            Trimmed audio array
+        """
+        if len(audio_array) == 0:
+            return audio_array
+        
+        # Convert to mono for analysis if stereo
+        if len(audio_array.shape) > 1 and audio_array.shape[1] > 1:
+            # Use RMS across channels for stereo
+            mono = np.sqrt(np.mean(audio_array**2, axis=1))
+        else:
+            mono = audio_array.flatten()
+        
+        # If audio is too short, return as-is
+        if len(mono) < frame_length:
+            return audio_array
+        
+        # Convert threshold from dB to linear scale
+        threshold_linear = 10 ** (threshold_db / 20)
+        
+        # Calculate RMS in frames
+        hop_length = max(1, frame_length // 4)  # Ensure at least 1
+        max_amplitude = np.max(np.abs(mono))
+        if max_amplitude == 0:
+            # All silence, return as-is
+            return audio_array
+        frame_threshold = threshold_linear * max_amplitude
+        
+        # Find first non-silent frame
+        start_idx = 0
+        for i in range(0, len(mono) - frame_length + 1, hop_length):
+            frame = mono[i:i + frame_length]
+            rms = np.sqrt(np.mean(frame**2))
+            if rms > frame_threshold:
+                start_idx = max(0, i - hop_length)  # Start a bit earlier to be safe
+                break
+        
+        # Find last non-silent frame
+        end_idx = len(mono)
+        # Iterate backwards from the end
+        for i in range(len(mono) - frame_length, -1, -hop_length):
+            if i < 0:
+                break
+            frame = mono[i:i + frame_length]
+            rms = np.sqrt(np.mean(frame**2))
+            if rms > frame_threshold:
+                end_idx = min(len(mono), i + frame_length + hop_length)  # End a bit later to be safe
+                break
+        
+        # Ensure valid indices
+        if start_idx >= end_idx:
+            return audio_array
+        
+        # Trim the original audio array (preserving stereo if present)
+        if len(audio_array.shape) > 1:
+            return audio_array[start_idx:end_idx, :]
+        else:
+            return audio_array[start_idx:end_idx]
+    
     def save_recording(self):
         if not self.audio_data:
             messagebox.showerror("Error", "No audio data to save")
@@ -226,6 +294,9 @@ class AudioRecorderApp:
         
         # Concatenate all audio chunks
         audio_array = np.concatenate(self.audio_data, axis=0)
+        
+        # Trim silence from beginning and end
+        audio_array = self.trim_silence(audio_array)
         
         # Ask for filename
         file_path = filedialog.asksaveasfilename(
